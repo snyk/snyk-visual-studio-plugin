@@ -20,13 +20,13 @@ jobs:
 
           cp $SOURCE_PATH ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
           sed -i \
-              -e "s|../../../.gitbook/assets/|https://github.com/snyk/user-docs/raw/HEAD/developer-tools/.gitbook/assets/|g" \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -E "s|\!\\[([[:alnum:][:space:][:punct:]]*)\]\(<([[:alnum:][:punct:]\-\.\/:[:space:]\(\)]+)>\)|<img src=\"\2\" alt=\"\1\" />|g" \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -E 's|(\{%.*%\})||g' \
+              -e '1,/^---$/d' \
+              -e '/^import .* from /d' \
+              -E \
+              -e 's#<[A-Z][A-Za-z]*[^>]*/>##g' \
+              -e 's#</?(Note|Warning|Info|Tip|Tabs|Tab|Frame|Steps|Step|Card|CardGroup|Accordion|AccordionGroup)( [^>]*)?>##g' \
+              -e 's#(src="|\]\()/images/#\1https://github.com/snyk/user-docs/raw/HEAD/images/#g' \
+              -e 's#(href="|\]\()/#\1https://docs.snyk.io/#g' \
               ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
 
           if [[ $(git -C ./$DESTINATION_REPOSITORY status --porcelain) ]]; then
@@ -52,7 +52,7 @@ jobs:
             echo "No documentation changes detected, exiting."
           fi
         env:
-          SOURCE_PATH: ./docs/developer-tools/snyk-ide-plugins-and-extensions/visual-studio-extension/README.md
+          SOURCE_PATH: ./docs/developer-tools/integrations/snyk-ide-plugins-and-extensions/visual-studio-extension.mdx
           FILE_TO_COMMIT: README.md
           DESTINATION_REPOSITORY: snyk-visual-studio-plugin
           DESTINATION_BRANCH: docs/automatic-gitbook-update
