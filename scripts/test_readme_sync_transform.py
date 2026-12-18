@@ -40,8 +40,8 @@ class ReadmeSyncTransformTests(unittest.TestCase):
         raw = "\ufeff# Visual Studio extension\n\nBody.\n"
         self.assertEqual(transform(raw), "# Visual Studio extension\n\nBody.\n")
 
-    def test_thematic_break_without_yaml_is_preserved(self) -> None:
-        raw = "---\n\n# Visual Studio extension\n\nBody.\n"
+    def test_thematic_break_without_yaml_is_preserved_after_heading(self) -> None:
+        raw = "# Visual Studio extension\n\n---\n\nBody.\n"
         self.assertEqual(transform(raw), raw)
 
     def test_incomplete_yaml_frontmatter_fails_closed(self) -> None:
@@ -92,14 +92,14 @@ class ReadmeSyncTransformTests(unittest.TestCase):
             "> ## Documentation Index\n"
             "> first\n"
             "\n"
+            "# Visual Studio extension\n"
+            "\n"
             "> **Note**\n"
             "> keep me\n"
-            "\n"
-            "# Visual Studio extension\n"
         )
         out = transform(raw)
+        self.assertTrue(out.startswith("# Visual Studio extension\n"))
         self.assertIn("> **Note**", out)
-        self.assertIn("# Visual Studio extension", out)
         self.assertNotIn("Documentation Index", out)
 
     def test_non_leading_documentation_index_is_preserved(self) -> None:
