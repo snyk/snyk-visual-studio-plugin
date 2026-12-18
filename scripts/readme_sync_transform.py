@@ -4,37 +4,34 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 FRONTMATTER_RE = re.compile(r"^---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
+YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+:\s")
 DOC_INDEX_HEADING_RE = re.compile(r"^>\s*##\s+Documentation Index\s*$")
 GITBOOK_MARKER_RE = re.compile(
-    r"(?m)^(?:\{%\s*(?:hint|endhint)\b|# Agent Instructions\s*$)"
+    r"(?m)^(?:\{%|# Agent Instructions\s*$)"
 )
+LEADING_HEADING_RE = re.compile(r"^#\s+\S", re.MULTILINE)
 
 
 def strip_frontmatter(text: str) -> str:
     if not text.startswith("---"):
         return text
+
     match = FRONTMATTER_RE.match(text)
-    if match is None:
+    if match is not None:
+        return text[match.end() :]
+
+    # Leading --- without a closing fence: incomplete YAML vs markdown thematic break.
+    lines = text.splitlines()
+    if len(lines) > 1 and YAML_KEY_RE.match(lines[1]):
         raise ValueError("content starts with --- but YAML frontmatter is incomplete")
-    return text[match.end() :]
-
-
-def _blockquote_continues(lines: list[str], index: int) -> bool:
-    if index >= len(lines):
-        return False
-    if lines[index].startswith(">"):
-        return True
-    if lines[index].strip() != "":
-        return False
-    look_ahead = index + 1
-    while look_ahead < len(lines) and lines[look_ahead].strip() == "":
-        look_ahead += 1
-    return look_ahead < len(lines) and lines[look_ahead].startswith(">")
+    return text
 
 
 def strip_documentation_index(text: str) -> str:
@@ -46,7 +43,7 @@ def strip_documentation_index(text: str) -> str:
         return "".join(lines)
 
     index += 1
-    while _blockquote_continues(lines, index):
+    while index < len(lines) and lines[index].startswith(">"):
         index += 1
     while index < len(lines) and lines[index].strip() == "":
         index += 1
@@ -66,10 +63,33 @@ def transform(text: str) -> str:
     if looks_like_html(text):
         raise ValueError("transformed content looks like HTML, not markdown")
     if GITBOOK_MARKER_RE.search(text):
-        raise ValueError("source still looks like GitBook markdown; aborting until Mintlify cutover")
+        raise ValueError(
+            "source still looks like GitBook markdown; aborting until Mintlify cutover"
+        )
+    if not LEADING_HEADING_RE.search(text.lstrip()):
+        raise ValueError("transformed markdown is missing a leading # heading")
     if not text.endswith("\n"):
         text += "\n"
     return text
+
+
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -78,14 +98,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("output_path", type=Path)
     args = parser.parse_args(argv)
 
-    raw = args.input_path.read_text(encoding="utf-8")
     try:
+        raw = args.input_path.read_text(encoding="utf-8")
         transformed = transform(raw)
-    except ValueError as exc:
+        write_atomic(args.output_path, transformed)
+    except (OSError, UnicodeError, ValueError) as exc:
         print(f"readme_sync_transform: {exc}", file=sys.stderr)
         return 1
 
-    args.output_path.write_text(transformed, encoding="utf-8")
     return 0
 
 

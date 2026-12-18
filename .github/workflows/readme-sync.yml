@@ -27,18 +27,20 @@ jobs:
             curl --fail --silent --show-error --location \
               --proto-redir =https \
               --max-redirs 5 \
+              --connect-timeout 10 \
+              --max-time 60 \
+              --max-filesize 1048576 \
               --header 'Accept: text/markdown' \
               --output "$download" \
               --write-out '%{url_effective}' \
               "$SOURCE_URL"
           )"
-          case "$final_url" in
-            https://docs.snyk.io/*) ;;
-            *)
-              echo "Refusing to sync from unexpected final URL: $final_url"
-              exit 1
-              ;;
-          esac
+          normalized_source="${SOURCE_URL%/}"
+          normalized_final="${final_url%/}"
+          if [[ "$normalized_final" != "$normalized_source" ]]; then
+            echo "Refusing to sync from unexpected final URL: $final_url"
+            exit 1
+          fi
 
           python3 scripts/readme_sync_transform.py \
             "$download" \
@@ -62,8 +64,10 @@ jobs:
             if [[ -z "$existing_pr" ]]; then
               echo "Creating PR"
               gh pr create --title="$MESSAGE" --body="Automatic PR controlled by GitHub Action." --head "$DESTINATION_BRANCH"
+              echo "Created PR."
+            else
+              echo "PR exists, pushed changes to it."
             fi
-            echo "PR exists, pushed changes to it."
           else
             echo "No documentation changes detected, exiting."
           fi

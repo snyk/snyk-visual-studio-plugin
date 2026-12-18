@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
-from readme_sync_transform import transform
+from readme_sync_transform import main, transform
 
 
 class ReadmeSyncTransformTests(unittest.TestCase):
@@ -18,7 +20,6 @@ class ReadmeSyncTransformTests(unittest.TestCase):
             "\n"
             "> ## Documentation Index\n"
             "> Fetch the complete documentation index at https://docs.snyk.io/llms.txt.\n"
-            ">\n"
             "> Use this file to discover all available pages.\n"
             "\n"
             "# Visual Studio extension\n"
@@ -35,7 +36,11 @@ class ReadmeSyncTransformTests(unittest.TestCase):
         raw = "# Visual Studio extension\n\nBody.\n"
         self.assertEqual(transform(raw), raw)
 
-    def test_incomplete_frontmatter_fails_closed(self) -> None:
+    def test_thematic_break_without_yaml_is_preserved(self) -> None:
+        raw = "---\n\n# Visual Studio extension\n\nBody.\n"
+        self.assertEqual(transform(raw), raw)
+
+    def test_incomplete_yaml_frontmatter_fails_closed(self) -> None:
         with self.assertRaisesRegex(ValueError, "incomplete"):
             transform("---\ntitle: broken\n# Heading\n")
 
@@ -48,23 +53,64 @@ class ReadmeSyncTransformTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "HTML"):
             transform("<!DOCTYPE html><html><body>nope</body></html>\n")
 
+    def test_missing_heading_fails_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "heading"):
+            transform("Just a paragraph with no heading.\n")
+
     def test_gitbook_markers_fail_closed(self) -> None:
         with self.assertRaisesRegex(ValueError, "GitBook"):
-            transform("# Visual Studio extension\n\n{% hint style=\"info\" %}\nnote\n{% endhint %}\n")
+            transform(
+                "# Visual Studio extension\n\n{% hint style=\"info\" %}\nnote\n{% endhint %}\n"
+            )
+        with self.assertRaisesRegex(ValueError, "GitBook"):
+            transform("# Visual Studio extension\n\n{% tabs %}\nTab\n{% endtabs %}\n")
         with self.assertRaisesRegex(ValueError, "GitBook"):
             transform("# Visual Studio extension\n\n# Agent Instructions\n\nMore.\n")
 
-    def test_documentation_index_tolerates_blank_lines_in_blockquote(self) -> None:
+    def test_documentation_index_stops_before_following_blockquote(self) -> None:
         raw = (
             "> ## Documentation Index\n"
             "> first\n"
             "\n"
-            "> second\n"
+            "> **Note**\n"
+            "> keep me\n"
             "\n"
             "# Visual Studio extension\n"
         )
         out = transform(raw)
-        self.assertEqual(out, "# Visual Studio extension\n")
+        self.assertIn("> **Note**", out)
+        self.assertIn("# Visual Studio extension", out)
+        self.assertNotIn("Documentation Index", out)
+
+    def test_non_leading_documentation_index_is_preserved(self) -> None:
+        raw = (
+            "# Visual Studio extension\n"
+            "\n"
+            "> ## Documentation Index\n"
+            "> should stay because it is not leading\n"
+        )
+        self.assertEqual(transform(raw), raw)
+
+    def test_main_writes_on_success_and_exits_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "in.md"
+            destination = root / "out" / "README.md"
+            source.write_text("# Visual Studio extension\n\nBody.\n", encoding="utf-8")
+            self.assertEqual(main([str(source), str(destination)]), 0)
+            self.assertEqual(
+                destination.read_text(encoding="utf-8"),
+                "# Visual Studio extension\n\nBody.\n",
+            )
+
+    def test_main_exits_one_without_writing_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "in.md"
+            destination = root / "README.md"
+            source.write_text("<!DOCTYPE html><html></html>\n", encoding="utf-8")
+            self.assertEqual(main([str(source), str(destination)]), 1)
+            self.assertFalse(destination.exists())
 
 
 if __name__ == "__main__":
