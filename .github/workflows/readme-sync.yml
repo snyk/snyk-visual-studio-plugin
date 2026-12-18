@@ -9,25 +9,46 @@ jobs:
   build:
     name: synchronize-readme
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Test README sync transform
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - run: |
           gh auth setup-git
           git config --global user.email "noreply@snyk.io"
           git config --global user.name "$GITHUB_ACTOR"
           gh repo clone snyk/$DESTINATION_REPOSITORY $DESTINATION_REPOSITORY -- --depth=1 --quiet
-          gh repo clone snyk/user-docs docs -- --depth=1 --quiet
           git -C ./$DESTINATION_REPOSITORY checkout -B $DESTINATION_BRANCH
 
-          cp $SOURCE_PATH ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -e '1,/^---$/d' \
-              -e '/^import .* from /d' \
-              -E \
-              -e 's#<[A-Z][A-Za-z]*[^>]*/>##g' \
-              -e 's#</?(Note|Warning|Info|Tip|Tabs|Tab|Frame|Steps|Step|Card|CardGroup|Accordion|AccordionGroup)( [^>]*)?>##g' \
-              -e 's#(src="|\]\()/images/#\1https://github.com/snyk/user-docs/raw/HEAD/images/#g' \
-              -e 's#(href="|\]\()/#\1https://docs.snyk.io/#g' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
+          download="$(mktemp)"
+          trap 'rm -f "$download"' EXIT
+          final_url="$(
+            curl --fail --silent --show-error --location \
+              --proto-redir =https \
+              --max-redirs 5 \
+              --connect-timeout 10 \
+              --max-time 60 \
+              --max-filesize 1048576 \
+              --header 'Accept: text/markdown' \
+              --output "$download" \
+              --write-out '%{url_effective}' \
+              "$SOURCE_URL"
+          )"
+          normalized_source="${SOURCE_URL%/}"
+          normalized_final="${final_url%/}"
+          if [[ "$normalized_final" != "$normalized_source" ]]; then
+            echo "Refusing to sync from unexpected final URL: $final_url"
+            exit 1
+          fi
+
+          python3 scripts/readme_sync_transform.py \
+            "$download" \
+            "./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT"
 
           if [[ $(git -C ./$DESTINATION_REPOSITORY status --porcelain) ]]; then
             echo "Documentation changes detected"
@@ -43,18 +64,21 @@ jobs:
               --field branch="$DESTINATION_BRANCH" \
               --field sha="$SHA"
 
-            if [[ ! $(gh pr list --search "$MESSAGE" 2>&1 | grep -e "$MESSAGE";) ]]; then
+            existing_pr="$(gh pr list --head "$DESTINATION_BRANCH" --json number --jq '.[0].number // empty')"
+            if [[ -z "$existing_pr" ]]; then
               echo "Creating PR"
-              gh pr create --title="$MESSAGE" --body="Automatic PR controlled by GitHub Action." --head $DESTINATION_BRANCH
+              gh pr create --title="$MESSAGE" --body="Automatic PR controlled by GitHub Action." --head "$DESTINATION_BRANCH"
+              echo "Created PR."
+            else
+              echo "PR exists, pushed changes to it."
             fi
-            echo "PR exists, pushed changes to it."
           else
             echo "No documentation changes detected, exiting."
           fi
         env:
-          SOURCE_PATH: ./docs/developer-tools/integrations/snyk-ide-plugins-and-extensions/visual-studio-extension.mdx
+          SOURCE_URL: https://docs.snyk.io/developer-tools/integrations/snyk-ide-plugins-and-extensions/visual-studio-extension.md
           FILE_TO_COMMIT: README.md
           DESTINATION_REPOSITORY: snyk-visual-studio-plugin
           DESTINATION_BRANCH: docs/automatic-gitbook-update
-          MESSAGE: 'docs: synchronizing README from snyk/user-docs'
+          MESSAGE: 'docs: synchronizing README from docs.snyk.io'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
