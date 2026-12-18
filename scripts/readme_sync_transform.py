@@ -17,7 +17,11 @@ GITBOOK_MARKER_RE = re.compile(
     r"(?m)^(?:\{%|# Agent Instructions\s*$)"
 )
 LEADING_HEADING_RE = re.compile(r"^#\s+\S")
-MDX_COMPONENT_RE = re.compile(r"</?[A-Z][A-Za-z]+[\s/>]")
+# Known Mintlify/docs components only — avoid matching .NET generics like Task<TResult>.
+MDX_COMPONENT_RE = re.compile(
+    r"</?(?:Note|Warning|Info|Tip|Tabs|Tab|Frame|Steps|Step|Card|CardGroup|"
+    r"Accordion|AccordionGroup|NewNavigationBanner)(?:\s[^>]*)?/?>"
+)
 ROOT_RELATIVE_RE = re.compile(r"""(?:\]\(|(?:src|href)=")(/[^)"\s]*)""")
 
 

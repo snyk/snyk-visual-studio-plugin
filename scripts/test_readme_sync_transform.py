@@ -80,6 +80,15 @@ class ReadmeSyncTransformTests(unittest.TestCase):
     def test_mdx_components_fail_closed(self) -> None:
         with self.assertRaisesRegex(ValueError, "MDX"):
             transform("# Visual Studio extension\n\n<Note>Heads up</Note>\n")
+        with self.assertRaisesRegex(ValueError, "MDX"):
+            transform("# Visual Studio extension\n\n<Frame>\n![x](https://docs.snyk.io/x.png)\n</Frame>\n")
+
+    def test_dotnet_generic_type_names_are_allowed(self) -> None:
+        raw = (
+            "# Visual Studio extension\n\n"
+            "Supports `Task<TResult>` and `List<String>` in examples.\n"
+        )
+        self.assertEqual(transform(raw), raw)
 
     def test_root_relative_links_fail_closed(self) -> None:
         with self.assertRaisesRegex(ValueError, "root-relative"):
