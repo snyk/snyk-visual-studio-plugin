@@ -11,12 +11,20 @@ import tempfile
 from pathlib import Path
 
 FRONTMATTER_RE = re.compile(r"^---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
-YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+:\s")
+YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+:")
 DOC_INDEX_HEADING_RE = re.compile(r"^>\s*##\s+Documentation Index\s*$")
 GITBOOK_MARKER_RE = re.compile(
     r"(?m)^(?:\{%|# Agent Instructions\s*$)"
 )
-LEADING_HEADING_RE = re.compile(r"^#\s+\S", re.MULTILINE)
+LEADING_HEADING_RE = re.compile(r"^#\s+\S")
+MDX_COMPONENT_RE = re.compile(r"</?[A-Z][A-Za-z]+[\s/>]")
+ROOT_RELATIVE_RE = re.compile(r"""(?:\]\(|(?:src|href)=")(/[^)"\s]*)""")
+
+
+def normalize_text(text: str) -> str:
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def strip_frontmatter(text: str) -> str:
@@ -29,8 +37,13 @@ def strip_frontmatter(text: str) -> str:
 
     # Leading --- without a closing fence: incomplete YAML vs markdown thematic break.
     lines = text.splitlines()
-    if len(lines) > 1 and YAML_KEY_RE.match(lines[1]):
-        raise ValueError("content starts with --- but YAML frontmatter is incomplete")
+    for line in lines[1:]:
+        stripped = line.strip()
+        if stripped == "" or stripped.startswith("#"):
+            continue
+        if YAML_KEY_RE.match(stripped):
+            raise ValueError("content starts with --- but YAML frontmatter is incomplete")
+        break
     return text
 
 
@@ -56,6 +69,7 @@ def looks_like_html(text: str) -> bool:
 
 
 def transform(text: str) -> str:
+    text = normalize_text(text)
     text = strip_frontmatter(text)
     text = strip_documentation_index(text)
     if not text.strip():
@@ -66,7 +80,11 @@ def transform(text: str) -> str:
         raise ValueError(
             "source still looks like GitBook markdown; aborting until Mintlify cutover"
         )
-    if not LEADING_HEADING_RE.search(text.lstrip()):
+    if MDX_COMPONENT_RE.search(text):
+        raise ValueError("transformed markdown still contains MDX/JSX component tags")
+    if ROOT_RELATIVE_RE.search(text):
+        raise ValueError("transformed markdown still contains root-relative links or image URLs")
+    if not LEADING_HEADING_RE.match(text.lstrip()):
         raise ValueError("transformed markdown is missing a leading # heading")
     if not text.endswith("\n"):
         text += "\n"

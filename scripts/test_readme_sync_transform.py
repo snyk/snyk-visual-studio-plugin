@@ -36,6 +36,10 @@ class ReadmeSyncTransformTests(unittest.TestCase):
         raw = "# Visual Studio extension\n\nBody.\n"
         self.assertEqual(transform(raw), raw)
 
+    def test_strips_utf8_bom(self) -> None:
+        raw = "\ufeff# Visual Studio extension\n\nBody.\n"
+        self.assertEqual(transform(raw), "# Visual Studio extension\n\nBody.\n")
+
     def test_thematic_break_without_yaml_is_preserved(self) -> None:
         raw = "---\n\n# Visual Studio extension\n\nBody.\n"
         self.assertEqual(transform(raw), raw)
@@ -43,6 +47,8 @@ class ReadmeSyncTransformTests(unittest.TestCase):
     def test_incomplete_yaml_frontmatter_fails_closed(self) -> None:
         with self.assertRaisesRegex(ValueError, "incomplete"):
             transform("---\ntitle: broken\n# Heading\n")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            transform("---\n\ntitle: broken\n# Heading\n")
 
     def test_empty_after_strip_fails_closed(self) -> None:
         raw = "---\ntitle: only\n---\n\n> ## Documentation Index\n> only index\n\n"
@@ -57,6 +63,10 @@ class ReadmeSyncTransformTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "heading"):
             transform("Just a paragraph with no heading.\n")
 
+    def test_non_leading_heading_fails_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "heading"):
+            transform("Preface.\n\n# Visual Studio extension\n")
+
     def test_gitbook_markers_fail_closed(self) -> None:
         with self.assertRaisesRegex(ValueError, "GitBook"):
             transform(
@@ -66,6 +76,16 @@ class ReadmeSyncTransformTests(unittest.TestCase):
             transform("# Visual Studio extension\n\n{% tabs %}\nTab\n{% endtabs %}\n")
         with self.assertRaisesRegex(ValueError, "GitBook"):
             transform("# Visual Studio extension\n\n# Agent Instructions\n\nMore.\n")
+
+    def test_mdx_components_fail_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "MDX"):
+            transform("# Visual Studio extension\n\n<Note>Heads up</Note>\n")
+
+    def test_root_relative_links_fail_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "root-relative"):
+            transform("# Visual Studio extension\n\nSee [docs](/developer-tools).\n")
+        with self.assertRaisesRegex(ValueError, "root-relative"):
+            transform('# Visual Studio extension\n\n<img src="/images/x.png" />\n')
 
     def test_documentation_index_stops_before_following_blockquote(self) -> None:
         raw = (
@@ -111,6 +131,16 @@ class ReadmeSyncTransformTests(unittest.TestCase):
             source.write_text("<!DOCTYPE html><html></html>\n", encoding="utf-8")
             self.assertEqual(main([str(source), str(destination)]), 1)
             self.assertFalse(destination.exists())
+
+    def test_main_leaves_existing_output_unchanged_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "in.md"
+            destination = root / "README.md"
+            destination.write_text("# keep me\n", encoding="utf-8")
+            source.write_text("<!DOCTYPE html><html></html>\n", encoding="utf-8")
+            self.assertEqual(main([str(source), str(destination)]), 1)
+            self.assertEqual(destination.read_text(encoding="utf-8"), "# keep me\n")
 
 
 if __name__ == "__main__":

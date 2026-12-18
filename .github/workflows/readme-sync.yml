@@ -9,6 +9,9 @@ jobs:
   build:
     name: synchronize-readme
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
 
@@ -23,6 +26,7 @@ jobs:
           git -C ./$DESTINATION_REPOSITORY checkout -B $DESTINATION_BRANCH
 
           download="$(mktemp)"
+          trap 'rm -f "$download"' EXIT
           final_url="$(
             curl --fail --silent --show-error --location \
               --proto-redir =https \
