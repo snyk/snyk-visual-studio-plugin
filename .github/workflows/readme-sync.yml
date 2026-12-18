@@ -15,19 +15,55 @@ jobs:
           git config --global user.email "noreply@snyk.io"
           git config --global user.name "$GITHUB_ACTOR"
           gh repo clone snyk/$DESTINATION_REPOSITORY $DESTINATION_REPOSITORY -- --depth=1 --quiet
-          gh repo clone snyk/user-docs docs -- --depth=1 --quiet
           git -C ./$DESTINATION_REPOSITORY checkout -B $DESTINATION_BRANCH
 
-          cp $SOURCE_PATH ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -e '1,/^---$/d' \
-              -e '/^import .* from /d' \
-              -E \
-              -e 's#<[A-Z][A-Za-z]*[^>]*/>##g' \
-              -e 's#</?(Note|Warning|Info|Tip|Tabs|Tab|Frame|Steps|Step|Card|CardGroup|Accordion|AccordionGroup)( [^>]*)?>##g' \
-              -e 's#(src="|\]\()/images/#\1https://github.com/snyk/user-docs/raw/HEAD/images/#g' \
-              -e 's#(href="|\]\()/#\1https://docs.snyk.io/#g' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
+          curl --fail --silent --show-error --location \
+            --header 'Accept: text/markdown' \
+            --output ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT \
+            "$SOURCE_URL"
+
+          # Mintlify .md export: drop YAML frontmatter and the Documentation Index
+          # blockquote. Absolute links/images are already present (IDA-817).
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+
+          path = Path(os.environ["DESTINATION_REPOSITORY"]) / os.environ["FILE_TO_COMMIT"]
+          text = path.read_text(encoding="utf-8")
+
+          if text.startswith("---"):
+              match = re.match(r"^---\r?\n.*?\r?\n---\r?\n", text, flags=re.DOTALL)
+              if match:
+                  text = text[match.end() :]
+
+          lines = text.splitlines(keepends=True)
+          index = 0
+          while index < len(lines) and lines[index].strip() == "":
+              index += 1
+          if index < len(lines) and re.match(
+              r"^>\s*##\s+Documentation Index\s*$", lines[index]
+          ):
+              index += 1
+              while index < len(lines) and lines[index].startswith(">"):
+                  index += 1
+              while index < len(lines) and lines[index].strip() == "":
+                  index += 1
+              text = "".join(lines[index:])
+          else:
+              text = "".join(lines)
+
+          if not text.endswith("\n"):
+              text += "\n"
+          path.write_text(text, encoding="utf-8")
+          PY
+
+          # Refuse to sync while docs.snyk.io still serves GitBook markdown.
+          if grep -qE '\{%[[:space:]]*(hint|endhint)|# Agent Instructions' \
+              "./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT"; then
+            echo "Source still looks like GitBook output; aborting until Mintlify cutover."
+            exit 1
+          fi
 
           if [[ $(git -C ./$DESTINATION_REPOSITORY status --porcelain) ]]; then
             echo "Documentation changes detected"
@@ -52,9 +88,9 @@ jobs:
             echo "No documentation changes detected, exiting."
           fi
         env:
-          SOURCE_PATH: ./docs/developer-tools/integrations/snyk-ide-plugins-and-extensions/visual-studio-extension.mdx
+          SOURCE_URL: https://docs.snyk.io/developer-tools/integrations/snyk-ide-plugins-and-extensions/visual-studio-extension.md
           FILE_TO_COMMIT: README.md
           DESTINATION_REPOSITORY: snyk-visual-studio-plugin
           DESTINATION_BRANCH: docs/automatic-gitbook-update
-          MESSAGE: 'docs: synchronizing README from snyk/user-docs'
+          MESSAGE: 'docs: synchronizing README from docs.snyk.io'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
