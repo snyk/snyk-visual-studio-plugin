@@ -10,6 +10,11 @@ jobs:
     name: synchronize-readme
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Test README sync transform
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - run: |
           gh auth setup-git
           git config --global user.email "noreply@snyk.io"
@@ -17,53 +22,27 @@ jobs:
           gh repo clone snyk/$DESTINATION_REPOSITORY $DESTINATION_REPOSITORY -- --depth=1 --quiet
           git -C ./$DESTINATION_REPOSITORY checkout -B $DESTINATION_BRANCH
 
-          curl --fail --silent --show-error --location \
-            --header 'Accept: text/markdown' \
-            --output ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT \
-            "$SOURCE_URL"
+          download="$(mktemp)"
+          final_url="$(
+            curl --fail --silent --show-error --location \
+              --proto-redir =https \
+              --max-redirs 5 \
+              --header 'Accept: text/markdown' \
+              --output "$download" \
+              --write-out '%{url_effective}' \
+              "$SOURCE_URL"
+          )"
+          case "$final_url" in
+            https://docs.snyk.io/*) ;;
+            *)
+              echo "Refusing to sync from unexpected final URL: $final_url"
+              exit 1
+              ;;
+          esac
 
-          # Mintlify .md export: drop YAML frontmatter and the Documentation Index
-          # blockquote. Absolute links/images are already present (IDA-817).
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          import re
-
-          path = Path(os.environ["DESTINATION_REPOSITORY"]) / os.environ["FILE_TO_COMMIT"]
-          text = path.read_text(encoding="utf-8")
-
-          if text.startswith("---"):
-              match = re.match(r"^---\r?\n.*?\r?\n---\r?\n", text, flags=re.DOTALL)
-              if match:
-                  text = text[match.end() :]
-
-          lines = text.splitlines(keepends=True)
-          index = 0
-          while index < len(lines) and lines[index].strip() == "":
-              index += 1
-          if index < len(lines) and re.match(
-              r"^>\s*##\s+Documentation Index\s*$", lines[index]
-          ):
-              index += 1
-              while index < len(lines) and lines[index].startswith(">"):
-                  index += 1
-              while index < len(lines) and lines[index].strip() == "":
-                  index += 1
-              text = "".join(lines[index:])
-          else:
-              text = "".join(lines)
-
-          if not text.endswith("\n"):
-              text += "\n"
-          path.write_text(text, encoding="utf-8")
-          PY
-
-          # Refuse to sync while docs.snyk.io still serves GitBook markdown.
-          if grep -qE '\{%[[:space:]]*(hint|endhint)|# Agent Instructions' \
-              "./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT"; then
-            echo "Source still looks like GitBook output; aborting until Mintlify cutover."
-            exit 1
-          fi
+          python3 scripts/readme_sync_transform.py \
+            "$download" \
+            "./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT"
 
           if [[ $(git -C ./$DESTINATION_REPOSITORY status --porcelain) ]]; then
             echo "Documentation changes detected"
@@ -79,9 +58,10 @@ jobs:
               --field branch="$DESTINATION_BRANCH" \
               --field sha="$SHA"
 
-            if [[ ! $(gh pr list --search "$MESSAGE" 2>&1 | grep -e "$MESSAGE";) ]]; then
+            existing_pr="$(gh pr list --head "$DESTINATION_BRANCH" --json number --jq '.[0].number // empty')"
+            if [[ -z "$existing_pr" ]]; then
               echo "Creating PR"
-              gh pr create --title="$MESSAGE" --body="Automatic PR controlled by GitHub Action." --head $DESTINATION_BRANCH
+              gh pr create --title="$MESSAGE" --body="Automatic PR controlled by GitHub Action." --head "$DESTINATION_BRANCH"
             fi
             echo "PR exists, pushed changes to it."
           else
