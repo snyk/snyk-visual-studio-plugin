@@ -23,6 +23,9 @@ MDX_COMPONENT_RE = re.compile(
     r"Accordion|AccordionGroup|NewNavigationBanner)(?:\s[^>]*)?/?>"
 )
 ROOT_RELATIVE_RE = re.compile(r"""(?:\]\(|(?:src|href)=")(/[^)"\s]*)""")
+DOCS_MD_LINK_RE = re.compile(
+    r"(\]\(<?https://docs\.snyk\.io/[^)\s#?>]*?)\.md(?=[)\s#?>])"
+)
 
 
 def normalize_text(text: str) -> str:
@@ -67,6 +70,10 @@ def strip_documentation_index(text: str) -> str:
     return "".join(lines[index:])
 
 
+def strip_docs_md_extensions(text: str) -> str:
+    return DOCS_MD_LINK_RE.sub(r"\1", text)
+
+
 def looks_like_html(text: str) -> bool:
     stripped = text.lstrip().lower()
     return stripped.startswith("<!doctype html") or stripped.startswith("<html")
@@ -76,6 +83,7 @@ def transform(text: str) -> str:
     text = normalize_text(text)
     text = strip_frontmatter(text)
     text = strip_documentation_index(text)
+    text = strip_docs_md_extensions(text)
     if not text.strip():
         raise ValueError("transformed markdown is empty")
     if looks_like_html(text):

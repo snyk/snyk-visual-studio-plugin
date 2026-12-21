@@ -32,6 +32,22 @@ class ReadmeSyncTransformTests(unittest.TestCase):
         self.assertNotIn("title:", out)
         self.assertIn("https://docs.snyk.io/developer-tools", out)
 
+    def test_strips_md_extension_from_docs_links_preserving_anchor_and_query(self) -> None:
+        raw = (
+            "# T\n\n"
+            "[a](https://docs.snyk.io/developer-tools/snyk-cli/overview.md) "
+            "[b](https://docs.snyk.io/navigate-the-snyk-web-ui.md#where-things-moved) "
+            "[c](https://docs.snyk.io/x/y.md?a=1#frag) "
+            "[d](https://example.com/file.md) "
+            "[e](https://docs.snyk.io/x/y)\n"
+        )
+        out = transform(raw)
+        self.assertIn("(https://docs.snyk.io/developer-tools/snyk-cli/overview)", out)
+        self.assertIn("(https://docs.snyk.io/navigate-the-snyk-web-ui#where-things-moved)", out)
+        self.assertIn("(https://docs.snyk.io/x/y?a=1#frag)", out)
+        self.assertIn("(https://example.com/file.md)", out)
+        self.assertIn("(https://docs.snyk.io/x/y)", out)
+
     def test_allows_missing_frontmatter_and_index(self) -> None:
         raw = "# Visual Studio extension\n\nBody.\n"
         self.assertEqual(transform(raw), raw)
