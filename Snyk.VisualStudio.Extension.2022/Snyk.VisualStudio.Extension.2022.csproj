@@ -314,6 +314,9 @@
          up to a version without SNYK-DOTNET-MESSAGEPACK-17318029. Remove once a LanguageServer.Client
          release pulls a fixed MessagePack transitively. -->
     <PackageReference Include="MessagePack" Version="2.5.301" />
+    <!-- Pin the transitive System.Text.Json (VisualStudio.SDK > Shell.Framework > System.Text.Json 6.0.0)
+         up to a fixed version. Remove once a Microsoft.VisualStudio.SDK release pulls a fixed version transitively. -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
     <PackageReference Include="Microsoft.VisualStudio.LanguageServer.Protocol">
       <Version>17.2.8</Version>
     </PackageReference>
